@@ -449,7 +449,7 @@ def dartsort_detector(ctx, probe, params):
         idx = np.ix_(oob, oob)
         W[idx] = np.linalg.pinv(Wrot[idx])
         W /= params.scaleproc
-    
+
         # transform the data to standard units via z-scoring, i.e. Z = (X-MU)/STDEV
         # estimate the STDEV and MU vectors from chunks throughout recording
         nchunk = 25
@@ -462,12 +462,12 @@ def dartsort_detector(ctx, probe, params):
             chunk = W @ rec.get_traces(0, s0, s1).T
             stds[icc, :] = np.std(chunk, axis=1)
             mus[icc, :] = np.mean(chunk, axis=1)
-    
+
         std = np.median(stds, axis=0)
         mu = np.median(mus, axis=0)
-    
+
         W[idx] /= std[oob]
-    
+
         rec = si.whiten(rec, W=W, M=mu, apply_mean=True)
 
     # now run DARTsort thresholding to get spike times, amps, positions
@@ -480,34 +480,41 @@ def dartsort_detector(ctx, probe, params):
         )
     )
 
-    peeler = dartsort.peel.ThresholdAndFeaturize(
-                rec,
-                detection_threshold=6,
-                chunk_length_samples=4 * int(rec.sampling_frequency),
-                max_spikes_per_chunk=4 * 10_000,
-                channel_index=channel_index,
-                featurization_pipeline=pipeline,
-                n_chunks_fit=100,
-                spatial_dedup_channel_index=torch.tensor(
-                    dartsort.make_channel_index(geom, 75.0)
-                ),
-            )
+    peeler = dartsort.peel.Threshold(
+        recording=rec,
+        channel_index=channel_index,
+        featurization_pipeline=pipeline,
+        p=dartsort.ThresholdingConfig(
+            detection_threshold=6,
+            max_spikes_per_chunk=4 * 10_000,
+            chunk_length_samples=4 * int(rec.sampling_frequency),
+            spatial_dedup_radius_um=75.0,
+        ),
+    )
     # at 40k spikes per chunk, should factor 2 Gb memory per job
-    if (njobs := os.getenv('DART_MAX_JOBS', None)) is None:
-        total_memory = torch.cuda.mem_get_info()[1] / 1024 ** 3
+    if (njobs := os.getenv("DART_MAX_JOBS", None)) is None:
+        total_memory = torch.cuda.mem_get_info()[1] / 1024**3
         njobs = int(np.minimum(np.floor(total_memory / (2 * 1.5)), 12))
-        logger.info(f"Using {njobs} GPU jobs for spike detection, targeting memory usage of {njobs * 2} Gb over {total_memory} Gb")
+        logger.info(
+            f"Using {njobs} GPU jobs for spike detection, targeting memory usage of {njobs * 2} Gb over {total_memory} Gb"
+        )
     else:
         njobs = int(njobs)
-        logger.info(f"Using {njobs} GPU jobs for spike detection, from environment variable DART_MAX_JOBS")
+        logger.info(
+            f"Using {njobs} GPU jobs for spike detection, from environment variable DART_MAX_JOBS"
+        )
+    computation_cfg = dartsort.ComputationConfig.from_n_jobs(njobs)
 
     peeler.load_or_fit_and_save_models(
-                ctx.context_path / "thresholding_models", n_jobs=njobs
-            )
+        ctx.context_path / "thresholding_models", computation_cfg=computation_cfg
+    )
     peeler.peel(
-            ctx.context_path / "thresholding.h5",
-            n_jobs=njobs,
-        )
+        ctx.context_path / "thresholding.h5",
+        computation_cfg=computation_cfg,
+    )
+    st = dartsort.DARTsortSorting.from_peeling_hdf5(
+        ctx.context_path / "thresholding.h5"
+    )
     st = dartsort.DARTsortSorting.from_peeling_hdf5(ctx.context_path / "thresholding.h5")
 
     spikes = Bunch()
@@ -584,17 +591,17 @@ def get_drift(spikes, probe, Nbatches, nblocks=5, genericSpkTh=10):
 
 
 def get_dredge_drift(spikes, params, motion_params):
-    
+
     motion_est, _ = dredge_ap.register(
         spikes.amps,
         spikes.depths,
         spikes.times,
         **dict(motion_params)
     )
-    
+
     dshift = -motion_est.displacement.T
     yblk = motion_est.spatial_bin_centers_um
-    
+
     return motion_est, dshift, yblk
 
 
@@ -644,8 +651,8 @@ def datashift2(ctx, qc_path=None):
     # sort in case we still want to do "tracking"
     iorig = np.argsort(np.mean(dshift, axis=1))
 
-    # in the case of no spikes detected in last few batches                                                                                                                                                                                                       
-    # extend dshift by mirroring last shift                                                                                                                                                                                                                       
+    # in the case of no spikes detected in last few batches
+    # extend dshift by mirroring last shift
     if dshift.shape[0] < Nbatch:
         dshift = np.pad(dshift, [(0, Nbatch - dshift.shape[0]), (0, 0)], mode="edge")
 
