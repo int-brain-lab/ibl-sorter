@@ -1,6 +1,6 @@
 click
-dartsort @ git+https://github.com/cwindolf/dartsort@0.1.1
-dredge @ git+https://github.com/evarol/dredge@v0.2.2
+dartsort == 0.5.22
+dredge-ephys == 0.3.0
 hdbscan
 h5py
 matplotlib
